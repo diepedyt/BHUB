@@ -107,32 +107,47 @@ end)
 script_key = _script_key
 
 -- Free trial: one POST with an empty body. The server decides everything (who, how
--- long, limits). Returns {key, minutes} or nil; any error or timeout is just nil.
-local function requestTrial()
+-- long, limits). The POST and Luarmor validation share one deadline. A slow trial
+-- must not keep the normal key UI waiting, even if an executor ignores Timeout.
+local TRIAL_TIMEOUT_SECONDS = 3
+local function requestTrial(api)
     if type(requestFn) ~= "function" then return nil end
-    local result, done = nil, false
+    local result, done, expired = nil, false, false
+    local deadline = os.clock() + TRIAL_TIMEOUT_SECONDS
     local ok, worker = pcall(task.spawn, function()
         local sent, response = pcall(requestFn, {
             Url = "https://57.129.160.111/v2/trial",
             Method = "POST",
             Headers = {["Content-Type"] = "application/json"},
             Body = "{}",
-            Timeout = 8,
+            Timeout = TRIAL_TIMEOUT_SECONDS,
         })
-        if sent and type(response) == "table" and tonumber(response.StatusCode) == 200 then
+        if expired or os.clock() >= deadline then return end
+        if sent and type(response) == "table" and tonumber(response.StatusCode) == 200
+            and response.Success ~= false and type(response.Body) == "string" and #response.Body <= 65536 then
             local decoded, data = pcall(HttpService.JSONDecode, HttpService, response.Body)
             if decoded and type(data) == "table" and type(data.key) == "string" and #data.key == 32 then
-                result = data
+                if expired or os.clock() >= deadline then return end
+                local checked, status = pcall(api.check_key, data.key)
+                if not expired and os.clock() < deadline and checked
+                    and type(status) == "table" and status.code == "KEY_VALID" then
+                    result = data
+                end
             end
         end
         done = true
     end)
     if not ok then return nil end
-    local deadline = os.clock() + 8
     while not done and os.clock() < deadline do
-        task.wait(0.05)
+        task.wait(math.min(0.05, deadline - os.clock()))
     end
-    if not done then pcall(task.cancel, worker) end
+    if not done then
+        -- Cancellation is best effort: some native HTTP calls cannot be stopped.
+        -- Late workers cannot validate a late reply, set script_key or notify.
+        expired = true
+        pcall(task.cancel, worker)
+        return nil
+    end
     return result
 end
 
@@ -154,10 +169,6 @@ if FFA[scriptName] ~= true and not script_key then
         if code == "KEY_VALID" then return true end
         if code == "KEY_EXPIRED" or code == "KEY_INVALID" or code == "KEY_INCORRECT" then return false end
         return nil
-    end
-
-    local function keyWorks(key)
-        return checkKey(key) == true
     end
 
     -- Keys work in every BHUB script, but each script saves its own key file. Checks up to 5
@@ -212,8 +223,8 @@ if FFA[scriptName] ~= true and not script_key then
             Content = "Key Loaded Succesfully"
         })
     elseif not unsure then
-        local trial = requestTrial()
-        if trial and keyWorks(trial.key) then
+        local trial = requestTrial(api)
+        if trial then
             script_key = trial.key
             BHUB_NOTIFY({
                 Title = "Free Trial",
