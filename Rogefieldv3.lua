@@ -706,15 +706,28 @@ local function attachPremiumOverlay(parent, premiumSetting)
 			local now = premiumLockNow()
 			if type(premiumSetting) == "number" and premiumSetting > now then
 				title = "Premium Early Access"
-				content = parent.Name.." goes free for everyone in "..premiumFormatLeft(premiumSetting - now)..". Use it right now with Premium — "..PremiumDiscordInvite
+				content = parent.Name.." is available now with Premium, or free in "..premiumFormatLeft(premiumSetting - now)..". Compare Premium plans in "..PremiumDiscordInvite.."."
 			elseif type(premiumSetting) == "number" then
 				title = "Now Free"
 				content = parent.Name.." is free now — rejoin and re-execute the script to use it."
 			else
 				title = "Premium Feature"
-				content = parent.Name.." is Premium only. Unlock it now — "..PremiumDiscordInvite
+				content = parent.Name.." requires Premium. View plans, key durations and prices in "..PremiumDiscordInvite.."."
 			end
-			RayfieldLibrary:Notify({Title = title, Content = content, Duration = 6})
+			RayfieldLibrary:Notify({
+				Title = title,
+				Content = content,
+				Duration = 6,
+				Actions = (type(premiumSetting) ~= "number" or premiumSetting > now) and type(setclipboard) == "function" and {
+					{
+						Name = "Copy Discord invite",
+						Callback = function()
+							setclipboard(PremiumDiscordInvite)
+							RayfieldLibrary:Notify({Title = "Invite copied", Content = "Open Discord and paste "..PremiumDiscordInvite.." to view Premium details.", Duration = 6})
+						end
+					}
+				} or nil
+			})
 		end)
 	end
 	return tag
@@ -744,6 +757,13 @@ local TitleLeft = Elements.Position.X.Scale - Elements.Size.X.Scale * Elements.A
 local TitleInset = Elements.Position.X.Offset - Elements.Size.X.Offset * Elements.AnchorPoint.X + Elements.Template.ScrollBarThickness - Elements.Template.Toggle.Size.X.Offset / 2
 Topbar.Title.AnchorPoint = Vector2.new(0, 0.5)
 Topbar.Title.Position = UDim2.new((TitleLeft - Topbar.Position.X.Scale) / Topbar.Size.X.Scale, TitleInset - Topbar.Position.X.Offset, Topbar.Hide.Position.Y.Scale, Topbar.Hide.Position.Y.Offset)
+local CustomTextLeft = Topbar.Title.Position.X + Topbar.Title.Size.X + UDim.new(0, TitleInset)
+CustomText.AnchorPoint = Vector2.new(0, 0.5)
+CustomText.Position = UDim2.new(CustomTextLeft.Scale, CustomTextLeft.Offset, Topbar.Hide.Position.Y.Scale, Topbar.Hide.Position.Y.Offset)
+CustomText.Size = UDim2.new(Topbar.Search.Position.X.Scale - Topbar.Search.Size.X.Scale / 2 - CustomTextLeft.Scale, -CustomTextLeft.Offset - TitleInset, Topbar.Title.Size.Y.Scale, Topbar.Title.Size.Y.Offset)
+CustomText.FontFace = Topbar.Title.FontFace
+CustomText.TextXAlignment = Enum.TextXAlignment.Right
+CustomText.UIStroke.Enabled = false
 Topbar.Theme.Visible = false
 Topbar.ChangeSize.Visible = false
 
@@ -1149,6 +1169,198 @@ local Notifications = Rayfield.Notifications
 local SelectedTheme = RayfieldLibrary.Theme[_G.Theme or _G.RayfieldTheme or "Yellow"]
 Topbar.Search.ImageColor3 = SelectedTheme.SearchIcon
 Topbar.Hide.ImageColor3 = SelectedTheme.XIcon
+local PremiumDetails = Instance.new("TextButton")
+PremiumDetails.Name = "PremiumDetails"
+PremiumDetails.Size = UDim2.fromScale(1, 1)
+PremiumDetails.BackgroundTransparency = 1
+PremiumDetails.AutoButtonColor = false
+PremiumDetails.Text = ""
+PremiumDetails.Visible = false
+PremiumDetails.ZIndex = CustomText.ZIndex + 1
+PremiumDetails.Parent = CustomText
+PremiumDetails.Activated:Connect(function()
+	if Hidden or Minimised or Debounce or not PremiumDetails.Visible or not isCurrent() then return end
+	RayfieldLibrary:Notify({
+		Title = "Premium details",
+		Content = "Premium gives access to Premium-only features and early access while a feature's free-unlock timer is active. See key durations, prices and terms in "..PremiumDiscordInvite..".",
+		Duration = 8,
+		Actions = type(setclipboard) == "function" and {
+			{
+				Name = "Copy Discord invite",
+				Callback = function()
+					setclipboard(PremiumDiscordInvite)
+					RayfieldLibrary:Notify({Title = "Invite copied", Content = "Open Discord and paste "..PremiumDiscordInvite.." to view Premium details.", Duration = 6})
+				end
+			}
+		} or nil
+	})
+end)
+
+local CustomTextTween
+CustomText:GetPropertyChangedSignal("Text"):Connect(function()
+	if Hidden or Minimised or not CustomText.Visible or not Rayfield.Enabled or not isCurrent() then return end
+	if CustomTextTween then CustomTextTween:Cancel() end
+	CustomText.TextColor3 = SelectedTheme.TextColor:Lerp(SelectedTheme.SelectedTabTextColor, 0.25)
+	CustomTextTween = TweenService:Create(CustomText, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {TextColor3 = SelectedTheme.TextColor})
+	CustomTextTween:Play()
+end)
+
+local function enableNumberHop(title, canAnimate)
+	if title.RichText or title.MaxVisibleGraphemes ~= -1 or title:FindFirstChild("NumberHopStill") then return end
+
+	local GuiService = game:GetService("GuiService")
+	local still, hop = title:Clone(), title:Clone()
+	still.Name, hop.Name = "NumberHopStill", "NumberHopMoving"
+	for _, layer in ipairs({still, hop}) do
+		layer:ClearAllChildren()
+		layer.AnchorPoint = Vector2.zero
+		layer.Position = UDim2.fromOffset(0, 0)
+		layer.Size = UDim2.fromScale(1, 1)
+		layer.BackgroundTransparency = 1
+		layer.Active = false
+		layer.Selectable = false
+		layer.AutoLocalize = false
+		layer.RichText = true
+		layer.Visible = false
+		layer.Parent = title
+	end
+
+	-- This tween plays on later text updates, not during Instant Execute construction.
+	local tween = game:GetService("TweenService"):Create(hop, TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+		Position = UDim2.fromOffset(0, 0),
+		TextTransparency = 0,
+	})
+
+	local function reset()
+		if not hop.Visible then return end
+		still.Visible, hop.Visible = false, false
+		title.MaxVisibleGraphemes = -1
+	end
+
+	tween.Completed:Connect(function(state)
+		if state == Enum.PlaybackState.Completed and tween.PlaybackState == state then reset() end
+	end)
+
+	local function stopHop()
+		if not hop.Visible then return end
+		tween:Cancel()
+		reset()
+	end
+
+	local lastText = ""
+	local function nextNumber(text, from)
+		local first, last = text:find("%d[%d,.]*", from)
+		if not first then return end
+		local number = text:sub(first, last):match(".*%d")
+		last = first + #number - 1
+		local sign = text:sub(first - 1, first - 1):match("[+%-]") or ""
+		local unit = text:match("^%a*", last + 1)
+		return first, last, number, sign .. unit
+	end
+	local function escapeText(text)
+		return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+	end
+	local function soften(text)
+		return '<font transparency="0.14">' .. text .. '</font>'
+	end
+	local function mask(text)
+		return '<font transparency="1">' .. text .. '</font>'
+	end
+
+	local function setText(text)
+		if text == lastText then return end
+		local hadText = lastText ~= ""
+		local oldFields = lastText:split(" | ")
+		lastText = text
+
+		local restingText, stillText, hopText = "", "", ""
+		local hasNumber, hasMotion = false, false
+		local function append(value, moving, soft)
+			local styled = soft and soften(value) or value
+			restingText ..= styled
+			stillText ..= moving and mask(value) or styled
+			hopText ..= moving and value or mask(value)
+			hasMotion = hasMotion or moving == true
+		end
+		local function appendNumber(number, oldNumber, changedUnit)
+			restingText ..= "<b>"
+			stillText ..= "<b>"
+			hopText ..= "<b>"
+			for i = 1, #number do
+				local char = number:sub(i, i)
+				local moving = hadText and char:match("%d") ~= nil
+					and (not oldNumber or changedUnit or #oldNumber ~= #number or char ~= oldNumber:sub(i, i))
+				append(char, moving)
+			end
+			restingText ..= "</b>"
+			stillText ..= "</b>"
+			hopText ..= "</b>"
+		end
+
+		for i, field in ipairs(text:split(" | ")) do
+			if i > 1 then append("  |  ", false, true) end
+			local oldField = oldFields[i] or ""
+			local _, captionEnd = field:find(": ", 1, true)
+			local from, oldFrom = 1, 1
+			local function appendPlain(last)
+				if captionEnd and from <= captionEnd then
+					local softEnd = math.min(last, captionEnd)
+					if from <= softEnd then append(escapeText(field:sub(from, softEnd)), false, true) end
+					from = softEnd + 1
+				end
+				if from <= last then append(escapeText(field:sub(from, last))) end
+			end
+
+			while true do
+				local first, last, number, unit = nextNumber(field, from)
+				if not first then
+					appendPlain(#field)
+					break
+				end
+				local _, oldLast, oldNumber, oldUnit = nextNumber(oldField, oldFrom)
+				hasNumber = true
+				appendPlain(first - 1)
+				appendNumber(number, oldNumber, unit ~= oldUnit)
+				from = last + 1
+				oldFrom = (oldLast or #oldField) + 1
+			end
+		end
+
+		title.Text = hasNumber and restingText or escapeText(text)
+		if not hasMotion or title.TextTransparency ~= 0 or GuiService.ReducedMotionEnabled or not canAnimate() then
+			stopHop()
+			return
+		end
+
+		local offset, transparency = -3, 0.24
+		if hop.Visible then
+			offset = math.max(offset, hop.Position.Y.Offset - 1)
+			transparency = math.min(transparency, hop.TextTransparency + 0.12)
+			tween:Cancel()
+		end
+
+		still.Text, hop.Text = stillText, hopText
+		for _, layer in ipairs({still, hop}) do
+			layer.FontFace = title.FontFace
+			layer.TextColor3 = title.TextColor3
+		end
+		hop.Position = UDim2.fromOffset(0, offset)
+		hop.TextTransparency = transparency
+		title.MaxVisibleGraphemes = 0
+		still.Visible, hop.Visible = true, true
+		tween:Play()
+	end
+
+	local initialText = title.Text
+	title.RichText = true
+	setText(initialText)
+	title:GetPropertyChangedSignal("TextTransparency"):Connect(stopHop)
+	title:GetPropertyChangedSignal("TextColor3"):Connect(stopHop)
+	title.Destroying:Once(function()
+		tween:Destroy()
+	end)
+	return setText
+end
 
 local function connectScrollbarHover(Frame)
 	Frame.ScrollBarImageColor3 = SelectedTheme.TextColor
@@ -1174,6 +1386,8 @@ local function ChangeTheme(ThemeName)
 	end
 
 	Rayfield.Main.BackgroundColor3 = SelectedTheme.LoadingBackground
+	if CustomTextTween then CustomTextTween:Cancel() end
+	CustomText.TextColor3 = SelectedTheme.TextColor
 	Rayfield.Main.Topbar.BackgroundColor3 = SelectedTheme.Topbar
 	Rayfield.Main.Topbar.CornerRepair.BackgroundColor3 = SelectedTheme.Topbar
 	Rayfield.Main.Shadow.Image.ImageColor3 = SelectedTheme.Shadow
@@ -2931,7 +3145,8 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 	end
 
 	local function updateScrollCue(Fade, More)
-		local Cue = Fade.ScrollCue
+		local Cue = Fade:FindFirstChild("ScrollCue")
+		if not Cue then return end
 		Cue.BackgroundColor3 = SelectedTheme.TextColor
 		More = More and Fade.Visible and Main.Visible and not Hidden and not Minimised
 		if Cue:GetAttribute("MoreContent") == More then return end
@@ -3046,10 +3261,12 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 	MoreBelow.Parent = ElementBottomFade
 
 	local function updateMoreBelow()
+		local PageLayout = Elements:FindFirstChild("UIPageLayout")
+		if not PageLayout then return end
 		MoreBelow.TextColor3 = SelectedTheme.TextColor
 		MoreBelow.TextTransparency = 0.2 + Main.BackgroundTransparency * 0.8
 		MoreBelow.TextSize = math.clamp(math.floor(ElementBottomFade.AbsoluteSize.Y * 0.6 + 0.5), 11, 14)
-		local page = Elements.UIPageLayout.CurrentPage
+		local page = PageLayout.CurrentPage
 		local above, below, undiscovered = false, false, false
 		if page and page.Visible and Main.Visible and ElementBottomFade.Visible and not SearchBar.Visible
 			and page.AbsoluteWindowSize.Y > 0 and ElementBottomFade.AbsoluteSize.Y > 0
@@ -3240,7 +3457,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 
     local addedUiGradientStrokes = {}
 
-	function Window:CreateTab(Name, Image, customUIStrokeGradient)
+	Window.SupportsColorTabStyle = true
+
+	function Window:CreateTab(Name, Image, customUIStrokeGradient, useColorTabStyle)
 		local SDone = false
 		local TabButton = TabList.Template:Clone()
 		TabButton.Name = Name
@@ -3257,6 +3476,11 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 			TabButton.Image.Visible = true
 			TabButton.Title.TextXAlignment = Enum.TextXAlignment.Left
 			--TabButton.Size = UDim2.new(0, 201, 0, 30)
+		end
+
+		if useColorTabStyle then
+			TabButton:SetAttribute("PreserveIconColor", true)
+			TabButton.Image.ImageColor3 = Color3.fromRGB(255, 255, 255)
 		end
 
 		TabButton.BackgroundTransparency = 1
@@ -3338,21 +3562,23 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				ColorSequenceKeypoint.new(0, customUIStrokeGradient[1]),
 				ColorSequenceKeypoint.new(1, customUIStrokeGradient[2])
 			})
-			uiGradient.Offset = Vector2.new(-55, 0)
-			uiGradient.Parent = TabButton.UIStroke
-			
-			local c3Hex = customUIStrokeGradient[1]:ToHex()
-			
-			local curStrokes = (addedUiGradientStrokes[c3Hex] or 0)
-			addedUiGradientStrokes[c3Hex] = (curStrokes+1)
-			
-			
-			local defOffset = (-0.7)
-			for i = 1, curStrokes do
-				defOffset = defOffset - 0.01
+			if useColorTabStyle then
+				uiGradient.Parent = TabButton.UIStroke
+			else
+				uiGradient.Offset = Vector2.new(-55, 0)
+				uiGradient.Parent = TabButton.UIStroke
+
+				local c3Hex = customUIStrokeGradient[1]:ToHex()
+				local curStrokes = (addedUiGradientStrokes[c3Hex] or 0)
+				addedUiGradientStrokes[c3Hex] = (curStrokes+1)
+
+				local defOffset = (-0.7)
+				for i = 1, curStrokes do
+					defOffset = defOffset - 0.01
+				end
+
+				TweenService:Create(uiGradient, TweenInfo.new(0.85, Enum.EasingStyle.Quint), {Offset = Vector2.new(defOffset, 0)}):Play()
 			end
-	
-			TweenService:Create(uiGradient, TweenInfo.new(0.85, Enum.EasingStyle.Quint), {Offset = Vector2.new(defOffset, 0)}):Play()
 
 		end
 
@@ -3366,7 +3592,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 		if FirstTab then
 			TabButton:SetAttribute("Selected", false)
 			TabButton.BackgroundColor3 = SelectedTheme.TabBackground
-			TabButton.Image.ImageColor3 = SelectedTheme.TabTextColor
+			if not useColorTabStyle then
+				TabButton.Image.ImageColor3 = SelectedTheme.TabTextColor
+			end
 			TabButton.Title.TextColor3 = SelectedTheme.TabTextColor
 			TweenService:Create(TabButton, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {BackgroundTransparency = 0.7}):Play()
 			TweenService:Create(TabButton.Title, TweenInfo.new(1.5 + customDelay, Enum.EasingStyle.Quint), {TextTransparency = 0}):Play()
@@ -3379,7 +3607,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 			FirstTab = Name
 			TabButton:SetAttribute("Selected", true)
 			TabButton.BackgroundColor3 = SelectedTheme.TabBackgroundSelected
-			TabButton.Image.ImageColor3 = SelectedTheme.SelectedTabTextColor
+			if not useColorTabStyle then
+				TabButton.Image.ImageColor3 = SelectedTheme.SelectedTabTextColor
+			end
 			TabButton.Title.TextColor3 = SelectedTheme.SelectedTabTextColor
 			TweenService:Create(TabButton.Shadow, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {ImageTransparency = 0.9}):Play()
 			TweenService:Create(TabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageTransparency = 0}):Play()
@@ -3399,7 +3629,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 			TweenService:Create(TabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageTransparency = 0}):Play()
 			TweenService:Create(TabButton, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {BackgroundColor3 = SelectedTheme.TabBackgroundSelected}):Play()
 			TweenService:Create(TabButton.Title, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {TextColor3 = SelectedTheme.SelectedTabTextColor}):Play()
-			TweenService:Create(TabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageColor3 = SelectedTheme.SelectedTabTextColor}):Play()
+			if not useColorTabStyle then
+				TweenService:Create(TabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageColor3 = SelectedTheme.SelectedTabTextColor}):Play()
+			end
 			TweenService:Create(TabButton.Shadow, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {ImageTransparency = 0.9}):Play()
 
 			for _, OtherTabButton in ipairs(TabList:GetChildren()) do
@@ -3407,7 +3639,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 					OtherTabButton:SetAttribute("Selected", false)
 					TweenService:Create(OtherTabButton, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {BackgroundColor3 = SelectedTheme.TabBackground}):Play()
 					TweenService:Create(OtherTabButton.Title, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {TextColor3 = SelectedTheme.TabTextColor}):Play()
-					TweenService:Create(OtherTabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageColor3 = SelectedTheme.TabTextColor}):Play()
+					if not OtherTabButton:GetAttribute("PreserveIconColor") then
+						TweenService:Create(OtherTabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageColor3 = SelectedTheme.TabTextColor}):Play()
+					end
 					TweenService:Create(OtherTabButton, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {BackgroundTransparency = 0.7}):Play()
 					TweenService:Create(OtherTabButton.Title, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {TextTransparency = 0}):Play()
 					TweenService:Create(OtherTabButton.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageTransparency = 0}):Play()
@@ -3572,12 +3806,25 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 			TweenService:Create(Label.UIStroke, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {Transparency = 0}):Play()
 			TweenService:Create(Label.Title, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {TextTransparency = 0}):Play()	
 
+			local setNumberText
 			function LabelValue:Set(NewLabel)
-				Label.Title.Text = NewLabel
+				if setNumberText then
+					setNumberText(NewLabel)
+				else
+					Label.Title.Text = NewLabel
+				end
 			end
 
 			function LabelValue:GetLabel()
 				return Label
+			end
+
+			function LabelValue:EnableNumberHop()
+				if setNumberText then return end
+				setNumberText = enableNumberHop(Label.Title, function()
+					return isCurrent() and Rayfield.Enabled and Main.Visible and not Hidden and not Minimised
+						and Label.Visible and Elements.UIPageLayout.CurrentPage == TabPage
+				end)
 			end
 
 			return LabelValue
@@ -5693,7 +5940,8 @@ function RayfieldLibrary:GetConfig(config)
 	end
 end
 
-function RayfieldLibrary:GetCustomText()
+function RayfieldLibrary:GetCustomText(premiumUser)
+	if premiumUser ~= nil then PremiumDetails.Visible = premiumUser == false end
 	return CustomText
 end
 
