@@ -1611,21 +1611,39 @@ local function GlobalConfigPath()
 	return string.format("%s/Global_%s_%s%s", ConfigurationFolder, game.GameId, game.Players.LocalPlayer.UserId, ConfigurationExtension)
 end
 
-local function LoadGlobalToggles()
+local function LoadGlobalConfiguration()
 	local path = GlobalConfigPath()
 	local values = {}
 	if isfile(path) then
 		values = HttpService:JSONDecode(readfile(path))
 		assert(type(values) == "table", "Invalid global configuration")
 		for key, value in pairs(values) do
-			assert(type(key) == "string" and type(value) == "boolean", "Invalid global toggle")
+			local kind = type(value)
+			assert(type(key) == "string" and (kind == "boolean" or kind == "string" or kind == "table"), "Invalid global setting")
+			if kind == "table" then
+				for index, option in pairs(value) do
+					assert(type(index) == "number" and type(option) == "string", "Invalid global selection")
+				end
+			end
 		end
 	end
 	GlobalValues = values
-	for key, toggle in pairs(GlobalFlags) do
-		if values[key] ~= nil then
-			task.spawn(toggle.Set, toggle, values[key], nil, nil, nil, true, true)
+	for key, control in pairs(GlobalFlags) do
+		local value = values[key]
+		if value == nil then continue end
+		if control.SelectedOptions then
+			if type(value) ~= "table" then continue end
+			local selected = {}
+			for _, option in ipairs(value) do
+				if table.find(control.Options, option) then table.insert(selected, option) end
+			end
+			value = selected
+		elseif control.Options then
+			if type(value) ~= "string" or not table.find(control.Options, value) then continue end
+		elseif type(value) ~= "boolean" then
+			continue
 		end
+		task.spawn(control.Set, control, value, nil, nil, nil, nil, true)
 	end
 end
 
@@ -1652,18 +1670,26 @@ local function LoadConfiguration(Configuration)
 	end)
 end
 
-local function SaveConfiguration(toggle)
+local function SaveConfiguration(control)
 	if not CEnabled then return end
-	local key = toggle and toggle.GlobalFlag
+	local key = control and control.GlobalFlag
 	if key then
-		if not GlobalValues or toggle.DontSaveCurrentValue or toggle.PremiumTag or GlobalValues[key] == toggle.CurrentValue then return end
+		if not GlobalValues or control.DontSaveCurrentValue or control.PremiumTag then return end
+		local value = control.SelectedOptions or control.CurrentOption or control.CurrentValue
+		if GlobalValues[key] == value then return end
+
+		-- Keep preferences for controls that aren't present in this place.
+		local values = table.clone(GlobalValues)
+		values[key] = type(value) == "table" and table.clone(value) or value
+		writefile(GlobalConfigPath(), HttpService:JSONEncode(values))
+		GlobalValues = values
+		return
 	elseif LoadingConfiguration or not _G.NowLoaded then
 		return
 	end
 
-	-- Keep global preferences for controls that aren't present in this place.
-	local Data = key and table.clone(GlobalValues) or {}
-	for i,v in pairs(key and {[key] = toggle} or RayfieldLibrary.Flags) do
+	local Data = {}
+	for i,v in pairs(RayfieldLibrary.Flags) do
 		if v.Type == "Colorpicker" then
 			Data[i] = PackColor(v.CurrentValue)
 		else
@@ -1679,9 +1705,8 @@ local function SaveConfiguration(toggle)
 		end
 	end
 	local config = _G._ACTIVECONFIG or "main"
-	local saveName = key and GlobalConfigPath() or string.format("%s/%s%s%s", ConfigurationFolder, CFileName, config, ConfigurationExtension)
+	local saveName = string.format("%s/%s%s%s", ConfigurationFolder, CFileName, config, ConfigurationExtension)
 	writefile(saveName, tostring(HttpService:JSONEncode(Data)))
-	if key then GlobalValues = Data end
 end
 
 local neon = (function()  --Open sourced neon module
@@ -4585,7 +4610,7 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 						Dropdown.Selected.Text = Option
 						DropdownSettings.CurrentOption = Option
 
-						SaveConfiguration()
+						SaveConfiguration(DropdownSettings)
 						local Success, Response = pcall(function()
 							DropdownSettings.Callback(Option)
 						end)
@@ -4637,8 +4662,11 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				for i, Option in ipairs(Options) do
 					AddOption(Option,Selected,i)
 				end
-				if Settings.ConfigurationSaving then
-					if Settings.ConfigurationSaving.Enabled and DropdownSettings.Flag then
+				if Settings.ConfigurationSaving and Settings.ConfigurationSaving.Enabled then
+					if DropdownSettings.GlobalFlag then
+						DropdownSettings.Options = Options
+						GlobalFlags[DropdownSettings.GlobalFlag] = DropdownSettings
+					elseif DropdownSettings.Flag then
 						RayfieldLibrary.Flags[DropdownSettings.Flag] = DropdownSettings
 					end
 				end
@@ -4651,7 +4679,7 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				Dropdown.Selected.Text = NewOption
 				DropdownSettings.CurrentOption = NewOption
 				if not skipSave then
-					SaveConfiguration()
+					SaveConfiguration(DropdownSettings)
 				end
 				local Success, Response = pcall(function()
 					DropdownSettings.Callback(NewOption)
@@ -4963,7 +4991,7 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 
 						setSelectedOptions(Option)
 
-						SaveConfiguration()
+						SaveConfiguration(DropdownSettings)
 						local Success, Response = pcall(function()
 							DropdownSettings.Callback(selectedOptions)
 						end)
@@ -5015,8 +5043,12 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				for i, Option in ipairs(Options) do
 					AddOption(Option,Selected,i)
 				end
-				if Settings.ConfigurationSaving then
-					if Settings.ConfigurationSaving.Enabled and DropdownSettings.Flag then
+				if Settings.ConfigurationSaving and Settings.ConfigurationSaving.Enabled then
+					if DropdownSettings.GlobalFlag then
+						DropdownSettings.Options = Options
+						DropdownSettings.SelectedOptions = selectedOptions
+						GlobalFlags[DropdownSettings.GlobalFlag] = DropdownSettings
+					elseif DropdownSettings.Flag then
 						RayfieldLibrary.Flags[DropdownSettings.Flag] = DropdownSettings
 					end
 				end
@@ -5032,9 +5064,10 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				end
 				--Dropdown.Selected.Text = NewOption
 				--DropdownSettings.CurrentOption = NewOption
+				if DropdownSettings.GlobalFlag and type(NewOption) == "table" then NewOption = table.clone(NewOption) end
 				setSelectedOptions(nil, (type(NewOption) == "table" and NewOption) or {NewOption})
 				if not skipSave then
-					SaveConfiguration()
+					SaveConfiguration(DropdownSettings)
 				end
 				local Success, Response = pcall(function()
 					DropdownSettings.Callback(selectedOptions)
@@ -6147,8 +6180,8 @@ function RayfieldLibrary:LoadConfiguration(config)
 		firstTimeLoad = false
 		defaultConfig = table.clone(RayfieldLibrary.Flags)
 		if CEnabled and next(GlobalFlags) then
-			local ok, reason = pcall(LoadGlobalToggles)
-			if not ok then warn("Global toggle saving disabled: "..tostring(reason)) end
+			local ok, reason = pcall(LoadGlobalConfiguration)
+			if not ok then warn("Global saving disabled: "..tostring(reason)) end
 		end
 	end
 	config = config or "main"
