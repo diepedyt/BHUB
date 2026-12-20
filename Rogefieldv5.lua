@@ -433,7 +433,7 @@ Rayfield.Notifications.Template.Description.Text = ""
 
 -- A superseded execution is never parented, so it cannot disturb the window that owns the screen.
 -- Its script carries on building into an orphaned tree, which is invisible and harmless.
--- A background test stays orphaned on purpose: parenting it into gethui makes the executor
+-- A background test stays orphaned on purpose: parenting it into gethui makes the runtime
 -- treat the live window as a duplicate, and parenting it into PlayerGui runs the asset's
 -- LocalScripts.
 if BackgroundTest then
@@ -484,7 +484,7 @@ elseif isCurrent() then
 end
 
 -- Potassium raises its own admin-detection prompt as a full screen gui above everything else, over
--- and over, and its Ignore button does not stop it coming back. It belongs to the executor rather
+-- and over, and its Ignore button does not stop it coming back. It belongs to the runtime rather
 -- than to any script, so there is no flag to read and it has to be recognised by the text it shows.
 -- Matched loosely because the wording carries the game's name, and unparented rather than destroyed
 -- so whatever created it does not error walking its own children.
@@ -517,7 +517,7 @@ if PlayerGui then table.insert(PromptContainers, PlayerGui) end
 
 if not BackgroundTest then
 	for _, Container in ipairs(PromptContainers) do
-		-- CoreGui is not readable on every executor, and the connection is worth nothing if the sweep
+		-- CoreGui is not readable on every runtime, and the connection is worth nothing if the sweep
 		-- that precedes it throws.
 		pcall(function()
 			for _, Object in ipairs(Container:GetDescendants()) do
@@ -671,7 +671,7 @@ local function attachPremiumOverlay(parent, premiumSetting, sectionTitle)
 	label.TextXAlignment = Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.ZIndex = 12
-	-- TextWrapped above clears TextScaled on this executor — set it last, after every other prop.
+	-- TextWrapped above clears TextScaled on this runtime — set it last, after every other prop.
 	label.TextScaled = true
 	label.Parent = textBox
 
@@ -1525,6 +1525,7 @@ local function ChangeTheme(ThemeName)
 	Rayfield.Main.BackgroundColor3 = SelectedTheme.LoadingBackground
 	if CustomTextTween then CustomTextTween:Cancel() end
 	CustomText.TextColor3 = SelectedTheme.TextColor
+	if RayfieldLibrary.ActionSidebar then RayfieldLibrary.ActionSidebar:ApplyTheme() end
 	Rayfield.Main.Topbar.BackgroundColor3 = SelectedTheme.Topbar
 	Rayfield.Main.Topbar.CornerRepair.BackgroundColor3 = SelectedTheme.Topbar
 	Rayfield.Main.Shadow.Image.ImageColor3 = SelectedTheme.Shadow
@@ -2294,6 +2295,7 @@ end
 
 local function Hide()
 	Debounce = true
+	if RayfieldLibrary.ActionSidebar then RayfieldLibrary.ActionSidebar:Fade(true) end
 	RayfieldLibrary:Notify({Title = "Interface Hidden", Content = "Tap Tab or the floating icon to bring the interface back.", Duration = 7})
 	--TweenService:Create(Main, TweenInfo.new(0.5, Enum.EasingStyle.Quint), {Size = UDim2.new(0, 470, 0, 400)}):Play()
 	--TweenService:Create(Main.Topbar, TweenInfo.new(0.5, Enum.EasingStyle.Quint), {Size = UDim2.new(0, 470, 0, 45)}):Play()
@@ -2356,6 +2358,7 @@ local function Unhide()
 	Debounce = true
 	--Main.Position = UDim2.new(0.5, 0, 0.5, 0)
 	Main.Visible = true
+	if RayfieldLibrary.ActionSidebar then RayfieldLibrary.ActionSidebar:Fade(false) end
 	--TweenService:Create(Main, TweenInfo.new(0.5, Enum.EasingStyle.Quint), {Size = UDim2.new(.5, 0,0.5, 0)}):Play()
 	--TweenService:Create(Main.Topbar, TweenInfo.new(0.5, Enum.EasingStyle.Quint), {Size = UDim2.new(0.999, 0,0.095, 0)}):Play()
 	TweenService:Create(Main.Shadow.Image, TweenInfo.new(0.7, Enum.EasingStyle.Quint), {ImageTransparency = 0.4}):Play()
@@ -2817,6 +2820,7 @@ end)
 
 local function Maximise()
 	Debounce = true
+	if RayfieldLibrary.ActionSidebar then RayfieldLibrary.ActionSidebar:Fade(false) end
 	Topbar.ChangeSize.Image = "rbxassetid://"..10137941941
 
 
@@ -2883,6 +2887,7 @@ end
 
 local function Minimise()
 	Debounce = true
+	if RayfieldLibrary.ActionSidebar then RayfieldLibrary.ActionSidebar:Fade(true) end
 	Topbar.ChangeSize.Image = "rbxassetid://"..11036884234
 
 	for _, tabbtn in ipairs(TabList:GetChildren()) do
@@ -6273,6 +6278,251 @@ end
 function RayfieldLibrary:GetCustomText(premiumUser)
 	if premiumUser ~= nil then PremiumDetails.Visible = premiumUser == false end
 	return CustomText
+end
+
+function RayfieldLibrary:GetActionSidebar()
+	if self.ActionSidebar then return self.ActionSidebar end
+
+	local Sidebar = {History = {}, Minimized = false, AllTime = false}
+	local Width, Height, Gap, RowHeight = 296, 496, 10, 52
+	local widths = {}
+	local function box(class, parent, name, x, y, width, height)
+		local item = Instance.new(class)
+		item.Name = name
+		item.BackgroundTransparency = 1
+		item.BorderSizePixel = 0
+		-- Let the columns narrow together without compressing the row spacing.
+		local parentWidth = widths[parent]
+		item.Position = parentWidth and UDim2.new(x / parentWidth, 0, 0, y) or UDim2.fromOffset(x, y)
+		item.Size = parentWidth and UDim2.new(width / parentWidth, 0, 0, height) or UDim2.fromOffset(width, height)
+		widths[item] = width
+		item.ZIndex = parent.ZIndex + 1
+		if class == "TextButton" then
+			item.Text = ""
+			item.AutoButtonColor = false
+		end
+		item.Parent = parent
+		return item
+	end
+
+	local function text(parent, name, value, x, center, width, height, alignment)
+		local item = box("TextLabel", parent, name, x, center - height / 2, width, height)
+		item.TextScaled = Elements.Template.Button.Title.TextScaled
+		item.Text = value
+		item.TextXAlignment = alignment or Enum.TextXAlignment.Left
+		return item
+	end
+
+	local function surface(item, template)
+		local corner = template:FindFirstChildOfClass("UICorner"):Clone()
+		if template == Elements.Template.Label then
+			corner.CornerRadius = UDim.new(0, corner.CornerRadius.Scale * RowHeight + corner.CornerRadius.Offset)
+		end
+		corner.Parent = item
+		local stroke = template.UIStroke:Clone()
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Transparency = 0
+		stroke.Parent = item
+		item.BackgroundTransparency = 0
+		return stroke
+	end
+
+	local Center, Right = Enum.TextXAlignment.Center, Enum.TextXAlignment.Right
+	local TextHeight = RowHeight * ElementRowTitle
+	local Inset = math.round((Width - 24) * SectionTitleInset)
+	local Panel = box("Frame", Main, "ActionSidebar", 0, 0, Width, Height)
+	Panel.ZIndex = 20
+	Panel.Active = true
+	local Stroke = surface(Panel, Main)
+	local Scale = Instance.new("UIScale", Panel)
+	local Header = box("Frame", Panel, "Header", 0, 0, Width, 40)
+	Header.BackgroundTransparency = 0
+	Topbar:FindFirstChildOfClass("UICorner"):Clone().Parent = Header
+	local Repair = box("Frame", Header, "CornerRepair", 0, 24, Width, 16)
+	Repair.BackgroundTransparency = 0
+	Sidebar.Title = text(Header, "Title", "Current Action", 16, 20, 230, 40 * Topbar.Title.Size.Y.Scale)
+	local Minimize = box("TextButton", Header, "Minimize", Width - 44, 0, 44, 40)
+	local Symbol = text(Minimize, "Symbol", "−", 0, 20, 44, 23, Center)
+
+	local Current = box("TextButton", Panel, "Current", 12, 52, Width - 24, RowHeight)
+	local CurrentStroke = surface(Current, Elements.Template.Button)
+	Sidebar.Action = text(Current, "Action", "Idle", Inset, 26, 147, TextHeight)
+	Sidebar.Timer = text(Current, "Timer", "00:00:00", 164, 26, 78, TextHeight, Right)
+	local Arrow = text(Current, "GoTo", "›", 246, 26, 20, 22, Center)
+
+	local Body = box("Frame", Panel, "Details", 0, 116, Width, Height - 116)
+	Sidebar.Recent = text(Body, "Recent", "Recent actions", 12 + Inset, 9, 248, 18)
+	local History = box("Frame", Body, "History", 12, 30, Width - 24, 180)
+	local HistoryStroke = surface(History, Elements.Template.Label)
+	for i = 1, 6 do
+		local y = 20 + (i - 1) * 28
+		Sidebar.History[i] = {
+			Action = text(History, "Action"..i, "", Inset, y, 154, TextHeight),
+			Timer = text(History, "Time"..i, "", 172, y, 88, TextHeight, Right),
+		}
+	end
+	local function scopeButton(name, title, x)
+		local button = box("TextButton", Body, name, x, 222, 130, 42)
+		surface(button, TabList.Template)
+		text(button, "Title", title, 8, 21, 114, 42 * TabRowTitle, Center)
+		return button
+	end
+	local Session = scopeButton("Session", "Session", 12)
+	local AllTime = scopeButton("AllTime", "All time", 154)
+	local Stats = box("Frame", Body, "Stats", 12, 276, Width - 24, 92)
+	local StatsStroke = surface(Stats, Elements.Template.Label)
+	local function stat(key, name, y)
+		text(Stats, key.."Caption", name, Inset, y, 144, TextHeight)
+		Sidebar[key] = text(Stats, key, "", 162, y, 98, TextHeight, Right)
+	end
+	stat("Uptime", "Uptime", 18)
+	stat("Active", "Active time", 46)
+	stat("Changes", "Priority changes", 74)
+
+	local function layout()
+		local size, screen = Main.AbsoluteSize, Rayfield.AbsoluteSize
+		if size.Y <= 0 or screen.X <= 0 or screen.Y <= 0 then return end
+		local origin = Main.AbsolutePosition - Rayfield.AbsolutePosition
+		local right = screen.X - origin.X - size.X
+		local below = screen.Y - origin.Y - size.Y
+		local sideRoom, verticalRoom = math.max(origin.X, right), math.max(origin.Y, below)
+		local scale = math.min(size.Y / Height, screen.Y / Height, screen.X / Width)
+		local height = Sidebar.Minimized and 116 or Height
+		local width = Width
+		local x, y
+		if (sideRoom < 140 or screen.Y > screen.X and size.Y < 250) and verticalRoom >= 300 then
+			scale = math.min(1, verticalRoom / (Height + Gap), screen.X / Width)
+			x = origin.X + (size.X - Width * scale) / 2
+			y = below >= origin.Y and origin.Y + size.Y + Gap * scale or origin.Y - (height + Gap) * scale
+		else
+			if sideRoom > 0 then
+				scale = math.min(scale, sideRoom / (248 + Gap))
+				width = math.min(Width, sideRoom / scale - Gap)
+			end
+			local span = (width + Gap) * scale
+			x = origin.X >= span - 0.5 and origin.X - span or origin.X + size.X + Gap * scale
+			y = origin.Y
+		end
+		x = math.clamp(x, 0, math.max(0, screen.X - width * scale))
+		y = math.clamp(y, 0, math.max(0, screen.Y - height * scale))
+		Scale.Scale = scale
+		Panel.Position = UDim2.fromOffset(x - origin.X, y - origin.Y)
+		Panel.Size = UDim2.fromOffset(width, height)
+		Body.Visible = not Sidebar.Minimized
+		Symbol.Text = Sidebar.Minimized and "+" or "−"
+	end
+
+	local function styleScope(button, selected)
+		button.BackgroundColor3 = selected and SelectedTheme.TabBackgroundSelected or SelectedTheme.TabBackground
+		button.Title.FontFace = TabList.Template.Title.FontFace
+		button.Title.TextColor3 = selected and SelectedTheme.SelectedTabTextColor or SelectedTheme.TabTextColor
+		button.UIStroke.Color = SelectedTheme.TabStroke
+		button.BackgroundTransparency = selected and 0 or 0.7
+		button.UIStroke.Transparency = selected and 1 or 0
+	end
+
+	local function selectScope(allTime)
+		Sidebar.AllTime = allTime
+		styleScope(Session, not allTime)
+		styleScope(AllTime, allTime)
+		if Sidebar.OnScopeChanged then Sidebar.OnScopeChanged() end
+	end
+
+	function Sidebar:ApplyTheme()
+		Panel.BackgroundColor3 = SelectedTheme.Background
+		Header.BackgroundColor3, Repair.BackgroundColor3 = SelectedTheme.Topbar, SelectedTheme.Topbar
+		Stroke.Color = Main.UIStroke.Color
+		Current.BackgroundColor3 = SelectedTheme.ElementBackground
+		CurrentStroke.Color = SelectedTheme.ElementStroke
+		History.BackgroundColor3, Stats.BackgroundColor3 = SelectedTheme.SecondaryElementBackground, SelectedTheme.SecondaryElementBackground
+		HistoryStroke.Color, StatsStroke.Color = SelectedTheme.SecondaryElementStroke, SelectedTheme.SecondaryElementStroke
+		for _, item in ipairs(Panel:GetDescendants()) do
+			if item:IsA("TextLabel") then
+				item.TextColor3 = SelectedTheme.TextColor
+				item.FontFace = (item.Parent == History or item.Parent == Stats) and Elements.Template.Label.Title.FontFace or Elements.Template.Button.Title.FontFace
+			end
+		end
+		self.Title.FontFace = Topbar.Title.FontFace
+		self.Recent.FontFace = Elements.Template.SectionTitle.Title.FontFace
+		Arrow.TextColor3 = SelectedTheme == RayfieldLibrary.Theme.Light and SelectedTheme.TextColor or SelectedTheme.SearchIcon
+		selectScope(self.AllTime)
+	end
+
+	function Sidebar:IsCurrent()
+		return isCurrent() and Rayfield.Parent ~= nil and Panel.Parent == Main and not UIDisabled
+	end
+
+	local FadeTargets = {}
+	for _, item in ipairs(Panel:GetDescendants()) do
+		if item:IsA("TextLabel") then
+			FadeTargets[item] = "TextTransparency"
+		elseif item:IsA("UIStroke") then
+			FadeTargets[item] = "Transparency"
+		elseif item:IsA("GuiObject") and item.BackgroundTransparency < 1 then
+			FadeTargets[item] = "BackgroundTransparency"
+		end
+	end
+
+	local FadeInfo = TweenInfo.new(0.5, Enum.EasingStyle.Quint)
+	local Fade
+	function Sidebar:Fade(hide)
+		if Fade then Fade:Cancel() end
+		Panel.Interactable = not hide
+		Panel.Visible = true
+		Current.BackgroundColor3 = SelectedTheme.ElementBackground
+		local alpha = hide and 1 or 0
+		local active = self.AllTime and AllTime or Session
+		local inactive = self.AllTime and Session or AllTime
+		for item, property in pairs(FadeTargets) do
+			local target = alpha
+			if not hide and item == inactive then target = 0.7 end
+			if item == active.UIStroke then target = 1 end
+			TweenService:Create(item, FadeInfo, {[property] = target}):Play()
+		end
+		Fade = TweenService:Create(Panel, FadeInfo, {BackgroundTransparency = alpha})
+		Fade.Completed:Once(function(state)
+			if state == Enum.PlaybackState.Completed then Panel.Visible = not hide end
+		end)
+		Fade:Play()
+	end
+
+	function Sidebar:SetAction(name, tabName, elementName)
+		local page = tabName and Elements:FindFirstChild(tabName)
+		local element = page and elementName and page:FindFirstChild(elementName)
+		self.Page, self.Element = page, element
+		self.Action.Text = name or "Idle"
+		Arrow.Visible = element ~= nil
+		Current.Selectable = Arrow.Visible
+		Current.BackgroundColor3 = SelectedTheme.ElementBackground
+	end
+
+	Current.Activated:Connect(function()
+		if not Sidebar:IsCurrent() or not Sidebar.Element or not Sidebar.Element.Parent then return end
+		if not SearchHided then
+			goToSearchElement(Sidebar.Page, Sidebar.Element)
+		else
+			searchNavigate(Sidebar.Page.Name, Sidebar.Element.Name)
+		end
+	end)
+	Current.MouseEnter:Connect(function()
+		if Panel.Interactable and Arrow.Visible then Current.BackgroundColor3 = SelectedTheme.ElementBackgroundHover end
+	end)
+	Current.MouseLeave:Connect(function() Current.BackgroundColor3 = SelectedTheme.ElementBackground end)
+	Minimize.Activated:Connect(function()
+		Sidebar.Minimized = not Sidebar.Minimized
+		layout()
+	end)
+	Session.Activated:Connect(function() selectScope(false) end)
+	AllTime.Activated:Connect(function() selectScope(true) end)
+	Main:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+	Main:GetPropertyChangedSignal("AbsolutePosition"):Connect(layout)
+	Rayfield:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+	Sidebar:SetAction(nil)
+	Sidebar:ApplyTheme()
+	layout()
+	if Hidden or Minimised then Sidebar:Fade(true) end
+	self.ActionSidebar = Sidebar
+	return Sidebar
 end
 
 ChangeTheme(_G.Theme or _G.RayfieldTheme or "Yellow")
