@@ -1641,6 +1641,8 @@ local function LoadGlobalConfiguration()
 			value = selected
 		elseif control.Options then
 			if type(value) ~= "string" or not table.find(control.Options, value) then continue end
+		elseif type(control.CurrentValue) == "string" then
+			if type(value) ~= "string" then continue end
 		elseif type(value) ~= "boolean" then
 			continue
 		end
@@ -4217,6 +4219,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 		function Tab:CreateSavingInput(InputSettings)
 			if sectionTag then return lockedControl("SavingInput", InputSettings) end
 			local Input = Elements.Template.Input:Clone()
+			if InputSettings.GlobalFlag and type(InputSettings.CurrentValue) ~= "string" then
+				InputSettings.CurrentValue = tostring(InputSettings.DefaultValue or "")
+			end
 			
 			if InputSettings.PremiumTag then
 				attachPremiumOverlay(Input, InputSettings.PremiumTag)
@@ -4370,12 +4375,14 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				InputSettings.CurrentValue = value
 				Input.Title.Text = string.format("%s: %s", InputSettings.Name, vText or value)
 				if not skipSave then
-					SaveConfiguration()
+					SaveConfiguration(InputSettings)
 				end
 			end
 
-			if Settings.ConfigurationSaving then
-				if Settings.ConfigurationSaving.Enabled and InputSettings.Flag then
+			if Settings.ConfigurationSaving and Settings.ConfigurationSaving.Enabled then
+				if InputSettings.GlobalFlag then
+					GlobalFlags[InputSettings.GlobalFlag] = InputSettings
+				elseif InputSettings.Flag then
 					RayfieldLibrary.Flags[InputSettings.Flag] = InputSettings
 				end
 			end
@@ -4387,6 +4394,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 		function Tab:CreateInput(InputSettings)
 			if sectionTag or InputSettings.PremiumTag then return lockedControl("Input", InputSettings) end
 			local Input = Elements.Template.Input:Clone()
+			if InputSettings.GlobalFlag and type(InputSettings.CurrentValue) ~= "string" then
+				InputSettings.CurrentValue = tostring(InputSettings.DefaultValue or "")
+			end
 			Input.Title.Position = UDim2.new(0.266, 0, 0.5, 0)
 			Input.Name = InputSettings.Name
 			Input.Title.Text = InputSettings.Name
@@ -4419,11 +4429,9 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 				end)
 			end
 
-			Input.InputFrame.InputBox.FocusLost:Connect(function(enter)
-				if InputSettings.PremiumTag then return end
-				if InputSettings.OnEnter and not enter then if InputSettings.RemoveTextAfterFocusLost then Input.InputFrame.InputBox.Text = "" end return end
+			local function applyInput(value)
 				local Success, Response = pcall(function()
-					InputSettings.Callback(Input.InputFrame.InputBox.Text)
+					InputSettings.Callback(value)
 				end)
 				if not Success then
 					TweenService:Create(Input, TweenInfo.new(0.6, Enum.EasingStyle.Quint), {BackgroundColor3 = Color3.fromRGB(85, 0, 0)}):Play()
@@ -4436,8 +4444,35 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 					TweenService:Create(Input.UIStroke, TweenInfo.new(0.6, Enum.EasingStyle.Quint), {Transparency = 0}):Play()
 				end
 
+			end
+
+			if InputSettings.GlobalFlag then
+				function InputSettings:Set(value, _, _, _, _, skipSave)
+					if InputSettings.PremiumTag then return end
+					if type(value) ~= "string" then value = tostring(InputSettings.DefaultValue or "") end
+					applyInput(value)
+					InputSettings.CurrentValue = value
+					local vTextFunc = InputSettings.vTextFunc
+					local vText = vTextFunc and vTextFunc(value)
+					Input.Title.Text = string.format("%s: %s", InputSettings.Name, vText or value)
+					if not skipSave then SaveConfiguration(InputSettings) end
+				end
+
+				if Settings.ConfigurationSaving and Settings.ConfigurationSaving.Enabled then
+					GlobalFlags[InputSettings.GlobalFlag] = InputSettings
+				end
+			end
+
+			Input.InputFrame.InputBox.FocusLost:Connect(function(enter)
+				if InputSettings.PremiumTag then return end
+				if InputSettings.OnEnter and not enter then if InputSettings.RemoveTextAfterFocusLost then Input.InputFrame.InputBox.Text = "" end return end
+				if InputSettings.GlobalFlag then
+					InputSettings:Set(Input.InputFrame.InputBox.Text)
+				else
+					applyInput(Input.InputFrame.InputBox.Text)
+				end
 				if InputSettings.RemoveTextAfterFocusLost then Input.InputFrame.InputBox.Text = "" end
-				SaveConfiguration()
+				if not InputSettings.GlobalFlag then SaveConfiguration() end
 			end)
 
 			Input.MouseEnter:Connect(function()
@@ -6085,7 +6120,9 @@ local DisableUI = function()
 		end)
 	end
 	for _, toggle in pairs(GlobalFlags) do
-		if toggle.CurrentValue then pcall(toggle.Set, toggle, false, true, nil, nil, nil, true) end
+		if type(toggle.CurrentValue) == "boolean" and toggle.CurrentValue then
+			pcall(toggle.Set, toggle, false, true, nil, nil, nil, true)
+		end
 	end
 
 	-- Make the UI unopenable by disabling re-open listeners and entry points
