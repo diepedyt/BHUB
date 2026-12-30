@@ -1599,6 +1599,8 @@ local function ChangeTheme(ThemeName)
 		or theme.SecondaryElementBackground:Lerp(theme.ElementBackgroundHover, 0.12)
 	Paint.Title = theme.TextColor:Lerp(theme.Background, 0.15)
 	Paint.IconTransparency = 0.22
+	-- The icon fade uses 15% of each theme's full preview strength.
+	Paint.TabIconFadeTransparency = 1 - 0.15 * (light and 0.4 or 0.63)
 	Paint.Field = theme.Background:Lerp(theme.TextColor, 0.09)
 	Paint.FieldStroke = Paint.Field:Lerp(theme.TextColor, 0.14)
 	Paint.OptionHover = theme.ElementBackground:Lerp(theme.TextColor, 0.08)
@@ -2486,6 +2488,13 @@ function RayfieldLibrary:Notify(NotificationSettings)
 	end)
 end
 
+local function tweenTabIconFade(button, transition, visible)
+	local fade = button:FindFirstChild("TabIconFade")
+	if fade then
+		TweenService:Create(fade, transition, {BackgroundTransparency = visible and Paint.TabIconFadeTransparency or 1}):Play()
+	end
+end
+
 local function Hide()
 	Debounce = true
 	if RayfieldLibrary.ActionSidebar then RayfieldLibrary.ActionSidebar:Fade(true) end
@@ -2521,6 +2530,7 @@ local function Hide()
 			TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {Transparency = 1}):Play()
 			if tabbtn:GetAttribute("PreserveIconColor") then
 				TweenService:Create(tabbtn.TabAccent, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {BackgroundTransparency = 1}):Play()
+				tweenTabIconFade(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Quint), false)
 			end
 		end
 	end
@@ -2555,6 +2565,7 @@ local function styleColorTab(button, selected, duration, titleDuration)
 	TweenService:Create(button.Title, TweenInfo.new(titleDuration or duration, Enum.EasingStyle.Quint), {TextTransparency = 0}):Play()
 	TweenService:Create(button.Image, transition, {ImageTransparency = selected and 0 or 0.22}):Play()
 	TweenService:Create(button.TabAccent, transition, {BackgroundTransparency = selected and 0 or 1}):Play()
+	tweenTabIconFade(button, transition, not selected)
 end
 
 local function restoreSize()
@@ -3099,6 +3110,7 @@ local function Minimise()
 			TweenService:Create(tabbtn.UIStroke, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {Transparency = 1}):Play()
 			if tabbtn:GetAttribute("PreserveIconColor") then
 				TweenService:Create(tabbtn.TabAccent, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {BackgroundTransparency = 1}):Play()
+				tweenTabIconFade(tabbtn, TweenInfo.new(0.3, Enum.EasingStyle.Quint), false)
 			end
 		end
 	end
@@ -3902,6 +3914,33 @@ function RayfieldLibrary:CreateWindow(Settings, wl)
 			accent.ZIndex = TabButton.Title.ZIndex
 			Instance.new("UICorner", accent).CornerRadius = UDim.new(0.5, 0)
 			accent.Parent = TabButton
+
+			if customUIStrokeGradient then
+				local fade = Instance.new("Frame")
+				fade.Name = "TabIconFade"
+				fade.Size = UDim2.fromScale(1, 1)
+				fade.BackgroundColor3 = Color3.new(1, 1, 1)
+				fade.BackgroundTransparency = 1
+				fade.BorderSizePixel = 0
+				fade.ZIndex = TabButton.ZIndex
+				TabButton.UICorner:Clone().Parent = fade
+
+				local gradient = Instance.new("UIGradient")
+				gradient.Rotation = 6
+				gradient.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, customUIStrokeGradient[1]),
+					ColorSequenceKeypoint.new(0.23, customUIStrokeGradient[2]),
+					ColorSequenceKeypoint.new(1, customUIStrokeGradient[2]),
+				})
+				gradient.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0),
+					NumberSequenceKeypoint.new(0.23, 0),
+					NumberSequenceKeypoint.new(0.6, 1),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				gradient.Parent = fade
+				fade.Parent = TabButton
+			end
 		end
 
 		TabButton.BackgroundTransparency = 1
