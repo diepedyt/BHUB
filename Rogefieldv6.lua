@@ -1333,8 +1333,9 @@ local function enableNumberHop(title, canAnimate)
 	local function escapeText(text)
 		return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 	end
+	local captionColor = SelectedTheme.TextColor:Lerp(Paint.Passive, 0.14):ToHex()
 	local function soften(text)
-		return '<font transparency="0.14">' .. text .. '</font>'
+		return '<font color="#' .. captionColor .. '">' .. text .. '</font>'
 	end
 	local function mask(text)
 		return '<font transparency="1">' .. text .. '</font>'
